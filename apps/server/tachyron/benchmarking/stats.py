@@ -20,6 +20,8 @@ from tachyron.benchmarking.models import (
     scheduled_counts,
 )
 
+_INCONSISTENT_PARITY = "Run has inconsistent output verification evidence"
+
 
 @dataclass(frozen=True, slots=True)
 class Distribution:
@@ -128,26 +130,27 @@ def _validate_parity(experiment: Experiment) -> None:
     enabled = isinstance(experiment.config, ParityBenchmarkConfig)
     if enabled != (experiment.context.execution_mode == COMPARISON_MODE):
         raise BenchmarkError("Output verification policy differs from the schedule")
+    if enabled:
+        _validate_sequential_parity(experiment.records, experiment.context.input_count)
+    elif any(
+        record.parity is not None or record.error_code == "output_verification_failure"
+        for record in experiment.records
+    ):
+        raise BenchmarkError(_INCONSISTENT_PARITY)
+
+
+def _validate_sequential_parity(records: tuple[RunRecord, ...], total: int) -> None:
+    """Check v3 coverage and consistency against the sequential reference."""
     reference = None
-    for index, record in enumerate(experiment.records):
+    for index, record in enumerate(records):
         parity = record.parity
-        if not enabled or parity is None:
-            if (
-                parity is not None
-                or (not enabled and record.error_code == "output_verification_failure")
-                or (
-                    enabled
-                    and (
-                        record.status == "success"
-                        or record.error_code in ("image_failure", "cleanup_failure")
-                    )
-                )
+        if parity is None:
+            if record.status == "success" or record.error_code in (
+                "image_failure",
+                "cleanup_failure",
             ):
-                raise BenchmarkError(
-                    "Run has inconsistent output verification evidence"
-                )
+                raise BenchmarkError(_INCONSISTENT_PARITY)
             continue
-        total = experiment.context.input_count
         if (
             parity.verified + len(parity.issues) != total
             or any(issue.index >= total for issue in parity.issues)
