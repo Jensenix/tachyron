@@ -5,7 +5,7 @@ your machine. Tachyron resizes images to grayscale PNGs, records per-image
 outcomes, and lets you compare real runs from a local dashboard. Use the CLI for
 batch processing or the loopback API for automation.
 
-[Quickstart](#quickstart) · [More screenshots](#see-real-runs) · [API](docs/api.md) · [Contribute](#contribute)
+[Quickstart](#quickstart) · [Benchmark results](#cross-device-benchmark-results) · [More screenshots](#see-real-runs) · [API](docs/api.md) · [Contribute](#contribute)
 
 ![Tachyron Performance Overview with elapsed time, speedup, CPU utilization, and efficiency for a measured worker comparison](docs/images/performance-overview.png)
 
@@ -21,6 +21,21 @@ warm-up and five measured runs, with 256 × 256 output._
 | **Manual**            | Process one batch with a fixed worker count and inspect the receipt.                                     |
 | **Adaptive**          | Measure bounded samples before choosing a worker count for one full run.                                 |
 | **Reuse calibration** | Run again with a compatible measured worker count and transform, without recalibrating.                  |
+
+## Cross-device benchmark results
+
+Five Windows devices each benchmarked the same 96 images using direct sequential
+execution and pools of 1, 2, 4, and 8 workers. For this workload, four workers
+reduced mean batch time on every device compared with sequential execution.
+Eight workers had the lowest observed mean on three devices and higher
+sampled peak memory than four workers on all five. All 150 batches passed
+decoded-output checks and recorded the same pixel digest.
+
+**[Full report and device specs](docs/evidence/cross-device-benchmark/README.md)** ·
+[Methodology](docs/evidence/cross-device-benchmark/README.md#1-experimental-method) ·
+[Supporting data](docs/evidence/cross-device-benchmark/README.md#supporting-evidence)
+
+![Sequential-relative speedup and images per second for direct sequential execution and 1, 2, 4, and 8 workers on five Windows devices](docs/evidence/cross-device-benchmark/figures/02-scaling-and-throughput.png)
 
 ## Quickstart
 
@@ -110,8 +125,7 @@ all 640 repeated inputs.
   capacity. [Adaptive policy and reuse](docs/adaptive-execution.md)
 - **Benchmarks are host-dependent.** Wall time includes pool startup, image I/O,
   and shutdown. CPU and memory are sampled, and storage and competing workloads
-  affect results. [How to interpret results](docs/benchmarking.md) ·
-  [Results from five Windows devices](docs/evidence/r5/README.md)
+  affect results. [How to interpret results](docs/benchmarking.md)
 - **Worker observations are bounded.** The monitor shows activity it received.
   If events are missing, use receipts for acknowledged outcomes.
   [Telemetry and recovery](docs/operational-telemetry.md)
