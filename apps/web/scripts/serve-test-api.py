@@ -45,7 +45,20 @@ def prepare_dataset(root: Path) -> dict[str, Path]:
 
 
 def prepare_operational_datasets(root: Path) -> dict[str, Path]:
-    """Register generated inputs for real API and dashboard executions."""
+    """Generate stable inputs for the comparison and worker monitor scenarios.
+
+    Repeated image bytes keep decoded work predictable on slow CI hosts. These
+    fixtures support functional checks of receipts and monitoring states.
+
+    Args:
+        root: Temporary workspace owned by the test API launcher.
+
+    Returns:
+        Dataset IDs mapped to directories under the workspace.
+
+    Raises:
+        OSError: A fixture directory or image cannot be written.
+    """
     datasets: dict[str, Path] = {}
     for name, count in (
         ("comparison-test", 16),
@@ -72,7 +85,22 @@ def observed_test_image(
     config: TransformConfig,
     limits: ResourceLimits,
 ) -> ImageOutcome:
-    """Provide time to reconnect or cancel, or exercise an actual child exit."""
+    """Exercise monitoring before normal completion or an actual worker exit.
+
+    Playwright observes a live run before cancelling or reconnecting. Delays
+    provide time for those actions, and an abrupt exit exercises the real pool's
+    failure path. Keep this callable importable by spawn workers.
+
+    Args:
+        root: Root directory containing the applicable input or owned files.
+        entry: Manifest item identifying the input bytes and relative path.
+        output_dir: New output directory for this run.
+        config: Fixed image transformation and dimensions.
+        limits: Resource policy applied to the workload.
+
+    Returns:
+        One image result, with either a published output or a safe error code.
+    """
     if root.name == "monitor-manual":
         sleep(0.065)
     if root.name == "monitor-worker-exit":
