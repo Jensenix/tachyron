@@ -11,6 +11,11 @@ from pathlib import Path
 from typing import NotRequired, TypedDict, cast
 from uuid import UUID
 
+if __package__:
+    from .verify_topology_evidence import verify_topology
+else:
+    from verify_topology_evidence import verify_topology
+
 _LEDGER_STALE_SECONDS = 12
 _SOURCE_IDENTITIES = {
     "configuration": ("configuration", "operator_preview_config"),
@@ -44,6 +49,7 @@ class Gauge(TypedDict):
     start_ticks: int
     usage_us: int
     uptime_us: int
+    container: NotRequired[str | None]
 
 
 class Node(TypedDict):
@@ -170,6 +176,7 @@ def _verify_node(node: Node) -> None:
         raise ValueError("CPU reading is missing its raw samples")
     _equal(current["boot"], previous["boot"])
     _equal(current["start_ticks"], previous["start_ticks"])
+    _equal(current.get("container"), previous.get("container"))
     used = current["usage_us"] - previous["usage_us"]
     elapsed = current["uptime_us"] - previous["uptime_us"]
     if not 0 < elapsed <= 90_000_000 or used < 0:
@@ -490,6 +497,11 @@ def main() -> None:
     parser.add_argument(
         "--reference", type=Path, help="compare identity with saved diagnostics"
     )
+    parser.add_argument(
+        "--topology-snapshot",
+        type=Path,
+        help="compare topology with the retained operator snapshot",
+    )
     args = parser.parse_args()
     try:
         with args.evidence.open(encoding="utf-8-sig") as evidence:
@@ -499,6 +511,10 @@ def main() -> None:
         raw = cast("Evidence", parsed)
         _verify_scope(raw, args.reference)
         result = recompute(raw)
+        topology = verify_topology(raw, args.topology_snapshot)
+        if topology is not None:
+            result["d5_measurements_verified"] = result.pop("verified")
+            result["topology_verification"] = topology
     except (KeyError, OSError, TypeError, ValueError) as error:
         parser.error(str(error))
     sys.stdout.write(json.dumps(result, indent=2) + "\n")
