@@ -31,8 +31,8 @@ export default function App({
     configurationLocked,
     confirmedActive,
   } = workspace;
-  const tour = useQuickStart();
-  const tourView = tour.step?.view;
+  const tour = useQuickStart(operatorToken);
+  const tourView = tour.previewView;
   const activeView = tourView ?? view;
 
   return (

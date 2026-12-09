@@ -230,6 +230,35 @@ export async function getDistributed(token: string, signal: AbortSignal) {
   return parseDistributed(await response.json());
 }
 
+/** Identify the guide from the local summary challenge without requesting workload data. */
+export async function getQuickStartMode(signal: AbortSignal) {
+  const response = await send(
+    '/summary',
+    '',
+    AbortSignal.any([signal, AbortSignal.timeout(5000)]),
+  );
+  const mode = response.headers.get('X-Tachyron-Deployment-Mode');
+  if (response.status === 401 && (mode === 'batch' || mode === 'stream'))
+    return mode;
+  if (response.status !== 404) return 'unavailable';
+
+  const body: unknown = await response.json();
+  return object(body).detail === 'distributed_disabled'
+    ? 'standalone'
+    : 'unavailable';
+}
+
+/** Prefer an authenticated observation for a tab that already holds an operator token. */
+export async function getQuickStartDeployment(
+  token: string,
+  signal: AbortSignal,
+) {
+  const snapshot = token ? await getDistributed(token, signal) : null;
+  if (snapshot && snapshot !== 'locked')
+    return { mode: snapshot.mode, unlocked: true };
+  return { mode: await getQuickStartMode(signal), unlocked: false };
+}
+
 export async function getRecovery(token: string, signal: AbortSignal) {
   const response = await send('/recovery', token, signal);
   if (!response.ok)

@@ -47,12 +47,46 @@ test('redeems a launcher grant once and locks again on refresh', async ({
   });
 
   await page.goto(`/open-dashboard#distributed?grant=${grant}`);
+  const lock = page.getByRole('button', { name: 'Lock distributed workspace' });
+  const quickStart = page.getByRole('button', {
+    name: 'Quick Start',
+    exact: true,
+  });
+  const dialog = page.getByRole('dialog');
+  const batchStep = dialog.getByRole('heading', {
+    name: 'Start the configured batch',
+  });
+
+  await expect(lock).toBeVisible();
+  await quickStart.click();
+  await dialog.getByRole('button', { name: 'Start Quick Start' }).click();
+  await expect(batchStep).toBeFocused();
+  await expect(dialog.getByText('Step 1 of 2')).toBeVisible();
+  await expect(dialog.getByText(/open-dashboard|operator token/u)).toHaveCount(
+    0,
+  );
+  await dialog.getByRole('button', { name: 'Next' }).click();
   await expect(
-    page.getByRole('button', { name: 'Lock distributed workspace' }),
-  ).toBeVisible();
+    dialog.getByRole('heading', { name: 'Verify a committed result' }),
+  ).toBeFocused();
+  await dialog.getByRole('button', { name: 'Finish' }).click();
+  await expect(quickStart).toBeFocused();
+  await expect(lock).toBeVisible();
+
   await page.reload();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByLabel('Operator token')).toBeVisible();
   await expect(page.getByText('open-dashboard', { exact: true })).toBeVisible();
+
+  await page.getByLabel('Operator token').fill(token);
+  await page.getByRole('button', { name: 'Unlock workspace' }).click();
+  await expect(lock).toBeVisible();
+  await quickStart.click();
+  await dialog.getByRole('button', { name: 'Start Quick Start' }).click();
+  await expect(batchStep).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(quickStart).toBeFocused();
+  await expect(lock).toBeVisible();
   expect(exchanges).toBe(1);
 });
 

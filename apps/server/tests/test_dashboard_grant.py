@@ -60,8 +60,15 @@ def test_grant_http_checks_ownership_target_origin_and_token_generation(
     monkeypatch.setattr(api, "load_preview", load)
     settings = Settings(data_dir=tmp_path / "state", distributed_config=path)
     with TestClient(api.create_app(settings), base_url=_ORIGIN) as client:
+        summary_path = "/api/distributed/v1/summary"
+        mode_header = "X-Tachyron-Deployment-Mode"
+        challenge = client.get(summary_path, headers=_MARKER)
+        assert challenge.status_code == 401
+        assert challenge.headers[mode_header] == "batch"
         target = client.get(_PATH, headers=_MARKER).json()["target"]
-        assert client.post(_PATH, headers=_MARKER).status_code == 401
+        refused = client.post(_PATH, headers=_MARKER)
+        assert refused.status_code == 401
+        assert mode_header not in refused.headers
         issue = {**_MARKER, "Authorization": f"Bearer {_TOKEN}"}
         assert client.post(_PATH, headers=issue).status_code == 409
         issue["X-Tachyron-Dashboard-Target"] = target
@@ -73,6 +80,9 @@ def test_grant_http_checks_ownership_target_origin_and_token_generation(
         path_ = _PATH + "/redeem"
         capability = {"Authorization": f"Bearer {grant}"}
         browser = {**_MARKER, **capability, "Origin": _ORIGIN}
+        workload_refusal = client.get(summary_path, headers=browser)
+        assert workload_refusal.status_code == 401
+        assert mode_header not in workload_refusal.headers
         for headers in (
             {**capability, "Origin": _ORIGIN},
             {**browser, "Origin": "https://example.org"},
