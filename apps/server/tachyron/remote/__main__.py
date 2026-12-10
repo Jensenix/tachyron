@@ -7,6 +7,7 @@ import os
 import platform
 import signal
 import sys
+from contextlib import suppress
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
@@ -71,6 +72,11 @@ def _parser() -> argparse.ArgumentParser:
     durable.add_argument("--listen", default="127.0.0.1:5443")
     durable.add_argument("--allow", type=Path, required=True)
     durable.add_argument("--timeout", type=int, default=120)
+    durable.add_argument(
+        "--capacity-calibration",
+        action="store_true",
+        help="Report an advisory from separate calibration and evaluation cohorts",
+    )
     result = modes.add_parser(
         "replicated-result", help="Export one verified committed raw batch PNG"
     )
@@ -130,19 +136,45 @@ def main() -> int:
     return _run(args)
 
 
+def _serve_batch(
+    args: argparse.Namespace,
+    batch: Batch,
+    credentials: grpc.ServerCredentials,
+    stop: Event,
+) -> bool:
+    completed = True
+    with listener(batch, args.listen, credentials):
+        deadline = monotonic() + args.timeout
+        while not batch.done():
+            if stop.wait(0.1) or monotonic() >= deadline:
+                batch.cancel()
+                completed = False
+                break
+        stop.wait(0.4)
+    return completed
+
+
+def _emit_calibration(batch: Batch, *, stopped: bool) -> None:
+    if not isinstance(batch, DurableBatch):
+        return
+    report = batch.calibration_report(stopped=stopped)
+    if report is None:
+        return
+    with suppress(OSError):
+        sys.stderr.write(json.dumps(report, sort_keys=True) + "\n")
+
+
 def _coordinate(
     args: argparse.Namespace,
     batch: Batch,
     credentials: grpc.ServerCredentials,
     stop: Event,
 ) -> int:
-    with listener(batch, args.listen, credentials):
-        deadline = monotonic() + args.timeout
-        while not batch.done():
-            if stop.wait(0.1) or monotonic() >= deadline:
-                batch.cancel()
-                break
-        stop.wait(0.4)
+    completed = False
+    try:
+        completed = _serve_batch(args, batch, credentials, stop)
+    finally:
+        _emit_calibration(batch, stopped=not completed)
     sys.stdout.write(json.dumps(batch.results, sort_keys=True) + "\n")
     return (
         0 if all(result[0] == "succeeded" for result in batch.results.values()) else 1
@@ -219,7 +251,13 @@ def _dispatch(args: argparse.Namespace, stop: Event) -> int:
             explicit = args.width is not None or pipeline != wire.PIPELINE
             config = transform if explicit or manifest is not None else None
             durable_batch = DurableBatch(
-                ledger, volume, args.batch_id.hex, manifest, config, pins
+                ledger,
+                volume,
+                args.batch_id.hex,
+                manifest,
+                config,
+                pins,
+                capacity_calibration=args.capacity_calibration,
             )
             return _coordinate(args, durable_batch, credentials, stop)
     config = wire.transform(pipeline, args.width, args.height)
