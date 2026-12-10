@@ -22,6 +22,7 @@ from tachyron.processing.processor import output_filename
 from tachyron.remote import wire
 
 _SEAL_BYTES = 16 * 1024 * 1024
+_FENCED_STAGING = b"fenced-coordinator-staging:"
 _CANDIDATE = re.compile(r"[0-9]{1,3}-[1-3]-[0-9a-f]{32}\.png")
 _PARTIAL = re.compile(r"\.remote-[a-z0-9_]{8}")
 
@@ -60,11 +61,18 @@ def _sync_directory(directory: Path) -> None:
         os.close(descriptor)
 
 
-def durable_write(path: Path, data: bytes) -> None:
+def durable_write(path: Path, data: bytes, *, private: bool = False) -> None:
     """Install an atomic, synced file using a bounded per-name temporary path."""
     temporary = path.with_name(f".{path.name}.tmp")
     try:
-        with temporary.open("wb") as stream:
+        if private:
+            # A prior process can leave this entry behind while holding the volume lock.
+            temporary.unlink(missing_ok=True)
+            descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            stream = os.fdopen(descriptor, "wb")
+        else:
+            stream = temporary.open("wb")
+        with stream:
             stream.write(data)
             stream.flush()
             os.fsync(stream.fileno())
@@ -99,8 +107,9 @@ class Volume:
 
     replica_identity: str | None = None
 
-    def __init__(self, root: Path):
+    def __init__(self, root: Path, *, fence_identity: str | None = None):
         self.root = root
+        self.fence_identity = fence_identity
         self.inputs = root / "inputs"
         self.candidates = root / "candidates"
         self.results = root / "results"
@@ -114,7 +123,17 @@ class Volume:
     @property
     def sealed(self) -> bool:
         """Whether the initial dataset snapshot is durable."""
-        return (self.root / "seal.json").is_file()
+        path = self.root / "seal.json"
+        if self.fence_identity is not None and path.is_file():
+            return not read_input(self.root, path.name, DEFAULT_LIMITS).startswith(
+                _FENCED_STAGING
+            )
+        return path.is_file()
+
+    def _seal_version(self) -> int:
+        if self.fence_identity is not None:
+            return 3
+        return 2 if self.replica_identity is not None else 1
 
     @property
     def admitted(self) -> bool:
@@ -145,8 +164,9 @@ class Volume:
         raw = self._seal_bytes(batch, manifest, config)
         data = cast("Mapping[str, object]", json.loads(raw))
         if (
-            data["version"] != (2 if self.replica_identity is not None else 1)
+            data["version"] != self._seal_version()
             or data.get("result_replica") != self.replica_identity
+            or data.get("coordinator_volume") != self.fence_identity
             or data["batch"] != batch
             or data["runtime"] != wire.runtime(pipeline)
         ):
@@ -176,16 +196,26 @@ class Volume:
         config: TransformConfig | None,
     ) -> bytes:
         path = self.root / "seal.json"
-        if not self.sealed:
-            if manifest is None or config is None or self.admitted or self.cancelled:
-                raise ValueError("A new durable batch requires an input dataset")
-            raw = self._stage_inputs(batch, manifest, config)
-            durable_write(path, raw)
+        if self.sealed:
+            raw = read_input(self.root, path.name, DEFAULT_LIMITS)
+            if len(raw) > _SEAL_BYTES:
+                raise ValueError("Durable batch seal exceeds its byte limit")
             return raw
-        raw = read_input(self.root, path.name, DEFAULT_LIMITS)
-        if len(raw) > _SEAL_BYTES:
-            raise ValueError("Durable batch seal exceeds its byte limit")
+        if manifest is None or config is None or self.admitted or self.cancelled:
+            raise ValueError("A new durable batch requires an input dataset")
+        self._bind_fenced_staging(batch, path)
+        raw = self._stage_inputs(batch, manifest, config)
+        durable_write(path, raw)
         return raw
+
+    def _bind_fenced_staging(self, batch: str, path: Path) -> None:
+        if self.fence_identity is None:
+            return
+        marker = _FENCED_STAGING + f"{batch}:{self.fence_identity}".encode()
+        if not path.exists():
+            durable_write(path, marker, private=True)
+        elif read_input(self.root, path.name, DEFAULT_LIMITS) != marker:
+            raise IntegrityError("Fenced input staging belongs to another batch")
 
     def _stage_inputs(
         self, batch: str, manifest: DatasetManifest, config: TransformConfig
@@ -198,7 +228,12 @@ class Volume:
         manifest.limits.check_output(config, len(manifest.entries))
         raw = json.dumps(
             {
-                "version": 2 if self.replica_identity is not None else 1,
+                "version": self._seal_version(),
+                **(
+                    {"coordinator_volume": self.fence_identity}
+                    if self.fence_identity is not None
+                    else {}
+                ),
                 **(
                     {"result_replica": self.replica_identity}
                     if self.replica_identity is not None
