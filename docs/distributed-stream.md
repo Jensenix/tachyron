@@ -93,6 +93,9 @@ finished. Keep the original volumes and bundle for recovery.
 
 ## Deployment
 
+For an experimental raw two-slot selection on the same single broker, see
+[two-slot stream processing](distributed-stream-two-slots.md).
+
 For fixed-size color output on a fresh raw project, see
 [distributed RGB processing](distributed-rgb.md).
 
@@ -137,6 +140,10 @@ docker compose -f compose.stream.yaml --profile stream-tools run --rm --no-deps 
 ```
 
 ## Opt-in clustered JetStream preview
+
+The clustered preview uses one processing slot. Use the cluster overlay on
+its own. The stream consumer refuses a combined selection with the
+[two-slot overlay](distributed-stream-two-slots.md) before workload admission.
 
 Use a fresh raw stream project on native Linux x86-64 with local Docker Engine
 28 or newer, Compose 2.24.4 or newer, the `acl` utilities, and the locked server

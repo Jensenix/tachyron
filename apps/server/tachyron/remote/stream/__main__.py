@@ -30,6 +30,7 @@ from tachyron.remote.stream.consumer import (
     status,
 )
 from tachyron.remote.stream.events import stage
+from tachyron.remote.stream.parallel import consume_two
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -106,6 +107,15 @@ async def _dispatch(args: argparse.Namespace, stop: Event) -> int:
     if profile not in {"single", "r3"}:
         raise ValueError("Unsupported JetStream profile")
     clustered = profile == "r3"
+    second = os.environ.get("TACHYRON_STREAM_SECOND_LISTEN")
+    if args.mode == "consume" and clustered and second is not None:
+        emit(
+            {
+                "status": "stopped",
+                "detail": "Clustered JetStream supports one processing slot",
+            }
+        )
+        return 1
     if args.mode == "publish":
         return await _publish(args, pipeline, clustered=clustered)
     async with await dial(
@@ -119,7 +129,9 @@ async def _dispatch(args: argparse.Namespace, stop: Event) -> int:
         else:
             with own_directory(args.state) as root, connect(args.cassandra) as ledger:
                 state = StreamState.open(root, pipeline)
-                if args.mode == "consume":
+                if args.mode == "consume" and second is not None:
+                    await consume_two(js, state, ledger, _workers(args), second, stop)
+                elif args.mode == "consume":
                     await consume(
                         js, state, ledger, _workers(args), stop, clustered=clustered
                     )
